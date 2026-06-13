@@ -1,0 +1,452 @@
+-- ============================================================
+--  UNIVERSAL SCRIPT  |  by Claude
+--  Works in any Roblox game
+--  Features: GUI Hub | ESP | WalkSpeed | JumpPower | Fly | NoClip
+-- ============================================================
+
+local Players        = game:GetService("Players")
+local RunService     = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService   = game:GetService("TweenService")
+
+local LocalPlayer    = Players.LocalPlayer
+local Mouse          = LocalPlayer:GetMouse()
+local Camera         = workspace.CurrentCamera
+
+-- ============================================================
+-- SETTINGS (tweak these)
+-- ============================================================
+local Settings = {
+    WalkSpeed    = 32,
+    JumpPower    = 60,
+    FlySpeed     = 80,
+    ESPColor     = Color3.fromRGB(255, 80, 80),
+    ESPBoxColor  = Color3.fromRGB(255, 255, 255),
+    ESPTextColor = Color3.fromRGB(255, 255, 255),
+}
+
+-- ============================================================
+-- STATE
+-- ============================================================
+local State = {
+    speedEnabled  = false,
+    jumpEnabled   = false,
+    flyEnabled    = false,
+    noclipEnabled = false,
+    espEnabled    = false,
+    guiOpen       = true,
+}
+
+local flyBodyVelocity  = nil
+local flyBodyGyro      = nil
+local espObjects       = {}
+
+-- ============================================================
+-- UTILITY
+-- ============================================================
+local function getCharacter()
+    return LocalPlayer.Character
+end
+
+local function getHRP()
+    local char = getCharacter()
+    return char and char:FindFirstChild("HumanoidRootPart")
+end
+
+local function getHumanoid()
+    local char = getCharacter()
+    return char and char:FindFirstChildOfClass("Humanoid")
+end
+
+local function notify(msg)
+    -- Simple in-game notification via hint
+    local hint = Instance.new("Hint")
+    hint.Text = "[ Universal ] " .. msg
+    hint.Parent = workspace
+    game:GetService("Debris"):AddItem(hint, 2)
+end
+
+-- ============================================================
+-- SPEED & JUMP
+-- ============================================================
+local function applyStats()
+    local hum = getHumanoid()
+    if not hum then return end
+    hum.WalkSpeed = State.speedEnabled and Settings.WalkSpeed or 16
+    hum.JumpPower = State.jumpEnabled  and Settings.JumpPower or 50
+end
+
+LocalPlayer.CharacterAdded:Connect(function()
+    task.wait(0.5)
+    applyStats()
+end)
+
+-- ============================================================
+-- FLY
+-- ============================================================
+local function startFly()
+    local hrp = getHRP()
+    if not hrp then return end
+
+    flyBodyVelocity = Instance.new("BodyVelocity")
+    flyBodyVelocity.Velocity    = Vector3.zero
+    flyBodyVelocity.MaxForce    = Vector3.new(1e5, 1e5, 1e5)
+    flyBodyVelocity.Parent      = hrp
+
+    flyBodyGyro = Instance.new("BodyGyro")
+    flyBodyGyro.MaxTorque       = Vector3.new(1e5, 1e5, 1e5)
+    flyBodyGyro.D               = 100
+    flyBodyGyro.Parent          = hrp
+end
+
+local function stopFly()
+    if flyBodyVelocity then flyBodyVelocity:Destroy(); flyBodyVelocity = nil end
+    if flyBodyGyro      then flyBodyGyro:Destroy();      flyBodyGyro = nil end
+    local hrp = getHRP()
+    if hrp then hrp.Velocity = Vector3.zero end
+end
+
+RunService.RenderStepped:Connect(function()
+    if not State.flyEnabled then return end
+    if not flyBodyVelocity  then return end
+
+    local dir = Vector3.zero
+    if UserInputService:IsKeyDown(Enum.KeyCode.W) then dir = dir + Camera.CFrame.LookVector end
+    if UserInputService:IsKeyDown(Enum.KeyCode.S) then dir = dir - Camera.CFrame.LookVector end
+    if UserInputService:IsKeyDown(Enum.KeyCode.A) then dir = dir - Camera.CFrame.RightVector end
+    if UserInputService:IsKeyDown(Enum.KeyCode.D) then dir = dir + Camera.CFrame.RightVector end
+    if UserInputService:IsKeyDown(Enum.KeyCode.Space) then dir = dir + Vector3.new(0,1,0) end
+    if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then dir = dir - Vector3.new(0,1,0) end
+
+    flyBodyVelocity.Velocity = dir.Magnitude > 0 and dir.Unit * Settings.FlySpeed or Vector3.zero
+    flyBodyGyro.CFrame = Camera.CFrame
+end)
+
+-- ============================================================
+-- NOCLIP
+-- ============================================================
+RunService.Stepped:Connect(function()
+    if not State.noclipEnabled then return end
+    local char = getCharacter()
+    if not char then return end
+    for _, part in ipairs(char:GetDescendants()) do
+        if part:IsA("BasePart") and part.CanCollide then
+            part.CanCollide = false
+        end
+    end
+end)
+
+-- ============================================================
+-- ESP
+-- ============================================================
+local function clearESP()
+    for _, t in pairs(espObjects) do
+        if t.box       then t.box:Remove() end
+        if t.nameLabel then t.nameLabel:Remove() end
+        if t.healthBar then t.healthBar:Remove() end
+    end
+    espObjects = {}
+end
+
+local function createESPForPlayer(player)
+    if player == LocalPlayer then return end
+
+    local function update()
+        if not State.espEnabled then return end
+        local char = player.Character
+        if not char then return end
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if not hrp or not hum then return end
+
+        -- Box highlight
+        if not espObjects[player] then
+            espObjects[player] = {}
+            local hl = Instance.new("SelectionBox")
+            hl.Color3          = Settings.ESPBoxColor
+            hl.LineThickness   = 0.05
+            hl.SurfaceColor3   = Settings.ESPColor
+            hl.SurfaceTransparency = 0.8
+            hl.Adornee         = char
+            hl.Parent          = Camera
+            espObjects[player].box = hl
+
+            -- Name + distance BillboardGui
+            local bb = Instance.new("BillboardGui")
+            bb.Size           = UDim2.new(0, 200, 0, 50)
+            bb.StudsOffset    = Vector3.new(0, 3, 0)
+            bb.AlwaysOnTop    = true
+            bb.Adornee        = hrp
+            bb.Parent         = Camera
+
+            local lbl = Instance.new("TextLabel", bb)
+            lbl.Size          = UDim2.new(1, 0, 1, 0)
+            lbl.BackgroundTransparency = 1
+            lbl.TextColor3    = Settings.ESPTextColor
+            lbl.TextStrokeTransparency = 0
+            lbl.Font          = Enum.Font.GothamBold
+            lbl.TextSize      = 13
+            espObjects[player].nameLabel = bb
+            espObjects[player].textLabel = lbl
+        end
+
+        local dist = math.floor((Camera.CFrame.Position - hrp.Position).Magnitude)
+        local hpPct = math.floor((hum.Health / hum.MaxHealth) * 100)
+        espObjects[player].textLabel.Text = string.format(
+            "%s\n❤ %d%%  |  %dm", player.DisplayName, hpPct, dist
+        )
+    end
+
+    RunService.RenderStepped:Connect(update)
+end
+
+local function enableESP()
+    for _, p in ipairs(Players:GetPlayers()) do
+        createESPForPlayer(p)
+    end
+    Players.PlayerAdded:Connect(createESPForPlayer)
+end
+
+-- ============================================================
+-- GUI
+-- ============================================================
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name                  = "UniversalHub"
+ScreenGui.ResetOnSpawn          = false
+ScreenGui.ZIndexBehavior        = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent                = LocalPlayer:WaitForChild("PlayerGui")
+
+-- Main frame
+local MainFrame = Instance.new("Frame", ScreenGui)
+MainFrame.Size                  = UDim2.new(0, 280, 0, 360)
+MainFrame.Position              = UDim2.new(0, 20, 0.5, -180)
+MainFrame.BackgroundColor3      = Color3.fromRGB(18, 18, 24)
+MainFrame.BorderSizePixel       = 0
+MainFrame.ClipsDescendants      = true
+
+local corner = Instance.new("UICorner", MainFrame)
+corner.CornerRadius             = UDim.new(0, 10)
+
+local stroke = Instance.new("UIStroke", MainFrame)
+stroke.Color                    = Color3.fromRGB(90, 60, 200)
+stroke.Thickness                = 1.5
+
+-- Title bar
+local TitleBar = Instance.new("Frame", MainFrame)
+TitleBar.Size                   = UDim2.new(1, 0, 0, 44)
+TitleBar.BackgroundColor3       = Color3.fromRGB(28, 22, 48)
+TitleBar.BorderSizePixel        = 0
+
+local TitleLabel = Instance.new("TextLabel", TitleBar)
+TitleLabel.Size                 = UDim2.new(1, -50, 1, 0)
+TitleLabel.Position             = UDim2.new(0, 14, 0, 0)
+TitleLabel.BackgroundTransparency = 1
+TitleLabel.Text                 = "✦  Universal Hub"
+TitleLabel.TextColor3           = Color3.fromRGB(200, 180, 255)
+TitleLabel.Font                 = Enum.Font.GothamBold
+TitleLabel.TextSize             = 15
+TitleLabel.TextXAlignment       = Enum.TextXAlignment.Left
+
+local MinBtn = Instance.new("TextButton", TitleBar)
+MinBtn.Size                     = UDim2.new(0, 28, 0, 28)
+MinBtn.Position                 = UDim2.new(1, -38, 0.5, -14)
+MinBtn.BackgroundColor3         = Color3.fromRGB(90, 60, 200)
+MinBtn.Text                     = "—"
+MinBtn.TextColor3               = Color3.fromRGB(255,255,255)
+MinBtn.Font                     = Enum.Font.GothamBold
+MinBtn.TextSize                 = 14
+MinBtn.BorderSizePixel          = 0
+Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0,6)
+
+-- Content area
+local Content = Instance.new("Frame", MainFrame)
+Content.Size                    = UDim2.new(1, 0, 1, -44)
+Content.Position                = UDim2.new(0, 0, 0, 44)
+Content.BackgroundTransparency  = 1
+
+local ListLayout = Instance.new("UIListLayout", Content)
+ListLayout.Padding              = UDim.new(0, 8)
+ListLayout.HorizontalAlignment  = Enum.HorizontalAlignment.Center
+
+local Padding = Instance.new("UIPadding", Content)
+Padding.PaddingTop              = UDim.new(0, 12)
+Padding.PaddingLeft             = UDim.new(0, 16)
+Padding.PaddingRight            = UDim.new(0, 16)
+
+-- ---- Toggle factory ----
+local function makeToggle(labelText, callback)
+    local row = Instance.new("Frame", Content)
+    row.Size                    = UDim2.new(1, 0, 0, 42)
+    row.BackgroundColor3        = Color3.fromRGB(26, 26, 36)
+    row.BorderSizePixel         = 0
+    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 8)
+
+    local lbl = Instance.new("TextLabel", row)
+    lbl.Size                    = UDim2.new(1, -60, 1, 0)
+    lbl.Position                = UDim2.new(0, 12, 0, 0)
+    lbl.BackgroundTransparency  = 1
+    lbl.Text                    = labelText
+    lbl.TextColor3              = Color3.fromRGB(210, 210, 230)
+    lbl.Font                    = Enum.Font.Gotham
+    lbl.TextSize                = 13
+    lbl.TextXAlignment          = Enum.TextXAlignment.Left
+
+    local pill = Instance.new("Frame", row)
+    pill.Size                   = UDim2.new(0, 40, 0, 22)
+    pill.Position               = UDim2.new(1, -52, 0.5, -11)
+    pill.BackgroundColor3       = Color3.fromRGB(60, 60, 80)
+    pill.BorderSizePixel        = 0
+    Instance.new("UICorner", pill).CornerRadius = UDim.new(1, 0)
+
+    local knob = Instance.new("Frame", pill)
+    knob.Size                   = UDim2.new(0, 16, 0, 16)
+    knob.Position               = UDim2.new(0, 3, 0.5, -8)
+    knob.BackgroundColor3       = Color3.fromRGB(180, 180, 200)
+    knob.BorderSizePixel        = 0
+    Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+    local isOn = false
+
+    local btn = Instance.new("TextButton", row)
+    btn.Size                    = UDim2.new(1, 0, 1, 0)
+    btn.BackgroundTransparency  = 1
+    btn.Text                    = ""
+
+    btn.MouseButton1Click:Connect(function()
+        isOn = not isOn
+        local tweenInfo = TweenInfo.new(0.15)
+        if isOn then
+            TweenService:Create(pill,  tweenInfo, {BackgroundColor3 = Color3.fromRGB(90, 60, 200)}):Play()
+            TweenService:Create(knob,  tweenInfo, {Position = UDim2.new(0, 21, 0.5, -8), BackgroundColor3 = Color3.fromRGB(255,255,255)}):Play()
+        else
+            TweenService:Create(pill,  tweenInfo, {BackgroundColor3 = Color3.fromRGB(60, 60, 80)}):Play()
+            TweenService:Create(knob,  tweenInfo, {Position = UDim2.new(0, 3, 0.5, -8),  BackgroundColor3 = Color3.fromRGB(180,180,200)}):Play()
+        end
+        callback(isOn)
+    end)
+
+    return row
+end
+
+-- ---- Build toggles ----
+makeToggle("⚡  Speed Boost  (" .. Settings.WalkSpeed .. ")", function(on)
+    State.speedEnabled = on
+    applyStats()
+    notify(on and "Speed ON" or "Speed OFF")
+end)
+
+makeToggle("🦘  Jump Power  (" .. Settings.JumpPower .. ")", function(on)
+    State.jumpEnabled = on
+    applyStats()
+    notify(on and "Jump ON" or "Jump OFF")
+end)
+
+makeToggle("🛸  Fly  (WASD + Space/Shift)", function(on)
+    State.flyEnabled = on
+    if on then
+        startFly()
+        local hum = getHumanoid()
+        if hum then hum.PlatformStand = true end
+    else
+        stopFly()
+        local hum = getHumanoid()
+        if hum then hum.PlatformStand = false end
+    end
+    notify(on and "Fly ON" or "Fly OFF")
+end)
+
+makeToggle("👻  NoClip", function(on)
+    State.noclipEnabled = on
+    notify(on and "NoClip ON" or "NoClip OFF")
+end)
+
+makeToggle("👁  ESP  (players)", function(on)
+    State.espEnabled = on
+    if on then
+        enableESP()
+        notify("ESP ON")
+    else
+        clearESP()
+        notify("ESP OFF")
+    end
+end)
+
+-- Keybind hint
+local hint = Instance.new("TextLabel", Content)
+hint.Size                       = UDim2.new(1, 0, 0, 24)
+hint.BackgroundTransparency     = 1
+hint.Text                       = "Press  RightShift  to toggle GUI"
+hint.TextColor3                 = Color3.fromRGB(100, 100, 130)
+hint.Font                       = Enum.Font.Gotham
+hint.TextSize                   = 11
+
+-- ============================================================
+-- DRAGGABLE
+-- ============================================================
+do
+    local dragging, dragInput, dragStart, startPos
+    TitleBar.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging  = true
+            dragStart = input.Position
+            startPos  = MainFrame.Position
+        end
+    end)
+    TitleBar.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = false
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local delta = input.Position - dragStart
+            MainFrame.Position = UDim2.new(
+                startPos.X.Scale, startPos.X.Offset + delta.X,
+                startPos.Y.Scale, startPos.Y.Offset + delta.Y
+            )
+        end
+    end)
+end
+
+-- ============================================================
+-- MINIMIZE / MAXIMIZE
+-- ============================================================
+MinBtn.MouseButton1Click:Connect(function()
+    State.guiOpen = not State.guiOpen
+    local target = State.guiOpen and UDim2.new(0, 280, 0, 360) or UDim2.new(0, 280, 0, 44)
+    TweenService:Create(MainFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quart), {Size = target}):Play()
+    MinBtn.Text = State.guiOpen and "—" or "+"
+end)
+
+-- RightShift to toggle GUI
+UserInputService.InputBegan:Connect(function(input, processed)
+    if processed then return end
+    if input.KeyCode == Enum.KeyCode.RightShift then
+        State.guiOpen = not State.guiOpen
+        local target = State.guiOpen and UDim2.new(0, 280, 0, 360) or UDim2.new(0, 280, 0, 44)
+        TweenService:Create(MainFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quart), {Size = target}):Play()
+        MinBtn.Text = State.guiOpen and "—" or "+"
+    end
+end)
+
+-- ============================================================
+-- CHARACTER RESPAWN HANDLER
+-- ============================================================
+LocalPlayer.CharacterAdded:Connect(function()
+    task.wait(0.5)
+    applyStats()
+    if State.flyEnabled then
+        task.wait(0.1)
+        startFly()
+        local hum = getHumanoid()
+        if hum then hum.PlatformStand = true end
+    end
+    if State.espEnabled then
+        clearESP()
+        enableESP()
+    end
+end)
+
+-- ============================================================
+print("[Universal Hub] Loaded successfully!")
+-- ============================================================
